@@ -1018,37 +1018,117 @@ app.delete(
 
 // ── Enrollments Payment ──────────────────────────────────────────────────────
 
-app.post("/payment", async (req, res) => {
-      const { sessionId, userId, priceId } = req.body;
-
-      const isExist = await subscriptionsCollection.findOne({ sessionId });
-      if (isExist) {
-        return res.json({ msg: "Already exist!" });
-      }
-
-      await subscriptionsCollection.insertOne({
-        sessionId,
-        userId,
-        priceId,
+app.post("/payment", verifyToken, async (req, res) => {
+  try {
+    if (req.user.role === "instructor") {
+      return res.status(403).json({
+        message: "Instructors cannot enroll in courses. Use a student account.",
       });
+    }
 
-      res.json({ msg: "Payment successfull!" });
+    const { sessionId, courseId, amountPaid, notes = "" } = req.body || {};
+    const safeSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
+    const safeCourseId = String(courseId || "").trim();
+
+    if (!safeSessionId || !safeSessionId.startsWith("cs_")) {
+      return res.status(400).json({ message: "A valid Stripe sessionId is required." });
+    }
+    if (!isValidObjectId(safeCourseId)) {
+      return res.status(400).json({ message: "A valid courseId is required." });
+    }
+
+    // Idempotent check by Stripe session ID
+    const existingBySession = await enrollmentsCollection.findOne({
+      stripeSessionId: safeSessionId,
+    });
+    if (existingBySession) {
+      return res.json({
+        message: "Payment already recorded.",
+        alreadyRecorded: true,
+        enrollment: {
+          ...existingBySession,
+          _id: String(existingBySession._id),
+          id: String(existingBySession._id),
+        },
+      });
+    }
+
+    const course = await coursesCollection.findOne({
+      _id: new ObjectId(safeCourseId),
+    });
+    if (!course) {
+      return res.status(404).json({ message: "Course not found." });
+    }
+
+    // If student already had an enrollment record for this course, mark it paid
+    const existingEnrollment = await enrollmentsCollection.findOne({
+      courseId: safeCourseId,
+      studentId: req.user.id,
     });
 
-    app.post(
-      "/seller/products",
-      verifyToken,
-      sellerVerify,
-      async (req, res) => {
-        const data = req.body;
-        const result = await productCollection.insertOne({
-          ...data,
-          userId: req.user.id,
-        });
+    const verifiedAmount =
+      Number.isFinite(Number(amountPaid)) && Number(amountPaid) >= 0
+        ? Math.round(Number(amountPaid) * 100) / 100
+        : Number(course.price || 0);
 
-        res.send(result);
+    if (existingEnrollment) {
+      await enrollmentsCollection.updateOne(
+        { _id: existingEnrollment._id },
+        {
+          $set: {
+            stripeSessionId: safeSessionId,
+            pricePaid: verifiedAmount,
+            paymentStatus: "paid",
+            status: existingEnrollment.status || "active",
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      );
+      const updated = await enrollmentsCollection.findOne({
+        _id: existingEnrollment._id,
+      });
+      return res.json({
+        message: "Payment recorded and enrollment updated.",
+        alreadyRecorded: false,
+        enrollment: {
+          ...updated,
+          _id: String(updated._id),
+          id: String(updated._id),
+        },
+      });
+    }
+
+    const safeNotes = typeof notes === "string" ? notes.trim().slice(0, 500) : "";
+    const doc = {
+      courseId: safeCourseId,
+      courseTitle: course.title,
+      instructorId: String(course.instructorId || ""),
+      studentId: req.user.id,
+      studentName: req.user.name,
+      studentEmail: req.user.email,
+      pricePaid: verifiedAmount,
+      paymentStatus: "paid",
+      stripeSessionId: safeSessionId,
+      status: "active",
+      notes: safeNotes,
+      enrolledAt: new Date().toISOString(),
+    };
+
+    const result = await enrollmentsCollection.insertOne(doc);
+    return res.status(201).json({
+      message: "Payment successful! Enrollment confirmed.",
+      alreadyRecorded: false,
+      enrollment: {
+        ...doc,
+        _id: String(result.insertedId),
+        id: String(result.insertedId),
       },
-    );
+    });
+  } catch (err) {
+    console.error("POST /payment error:", err);
+    return res.status(500).json({ message: "Failed to record payment." });
+  }
+});
 
 // ── Enrollments CRUD ─────────────────────────────────────────────────────────
 
