@@ -740,3 +740,279 @@ app.delete("/courses/:id", verifyToken, verifyInstructorOrAdmin, async (req, res
   }
 });
 
+// ── Lectures (Public read + Instructor/Admin CRUD with ownership) ────────────
+
+app.get("/courses/:courseId/lectures", async (req, res) => {
+  try {
+    const { courseId } = req.params;
+    if (!isValidObjectId(courseId)) {
+      return res.status(400).json({ message: "Invalid course ID." });
+    }
+    const rawLectures = await lecturesCollection
+      .find({ courseId })
+      .sort({ orderIndex: 1, createdAt: 1 })
+      .toArray();
+    res.json({
+      lectures: rawLectures.map((lecture) => serializeLecture(lecture)),
+    });
+  } catch (err) {
+    console.error("GET /courses/:courseId/lectures error:", err);
+    res.status(500).json({ message: "Failed to load lectures." });
+  }
+});
+
+app.get("/lectures", verifyToken, verifyInstructorOrAdmin, async (req, res) => {
+  try {
+    const { courseId = "", search = "" } = req.query;
+
+    const courseFilter =
+      req.user.role === "admin" ? {} : { instructorId: req.user.id };
+    const accessibleCourses = await coursesCollection
+      .find(courseFilter)
+      .toArray();
+    const courseMap = new Map(
+      accessibleCourses.map((c) => [String(c._id), c]),
+    );
+    const accessibleIds = Array.from(courseMap.keys());
+
+    if (accessibleIds.length === 0) {
+      return res.json({ lectures: [] });
+    }
+
+    const lectureFilter = { courseId: { $in: accessibleIds } };
+    if (courseId && courseId !== "all") {
+      if (!accessibleIds.includes(String(courseId))) {
+        return res.json({ lectures: [] });
+      }
+      lectureFilter.courseId = String(courseId);
+    }
+
+    const trimmedSearch = String(search).trim();
+    if (trimmedSearch) {
+      const rx = { $regex: escapeRegex(trimmedSearch), $options: "i" };
+      lectureFilter.$or = [{ title: rx }, { description: rx }];
+    }
+
+    const rawLectures = await lecturesCollection
+      .find(lectureFilter)
+      .sort({ courseId: 1, orderIndex: 1, createdAt: 1 })
+      .toArray();
+
+    const lectures = rawLectures.map((lecture) => {
+      const parent = courseMap.get(String(lecture.courseId));
+      return serializeLecture(lecture, {
+        courseTitle: parent?.title || "Unknown Course",
+      });
+    });
+
+    res.json({ lectures });
+  } catch (err) {
+    console.error("GET /lectures error:", err);
+    res.status(500).json({ message: "Failed to load lectures." });
+  }
+});
+
+app.get("/lectures/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ message: "Invalid lecture ID." });
+    }
+    const lecture = await lecturesCollection.findOne({ _id: new ObjectId(id) });
+    if (!lecture) {
+      return res.status(404).json({ message: "Lecture not found." });
+    }
+    res.json({ lecture: serializeLecture(lecture) });
+  } catch (err) {
+    console.error("GET /lectures/:id error:", err);
+    res.status(500).json({ message: "Failed to load lecture." });
+  }
+});
+
+app.post(
+  "/courses/:courseId/lectures",
+  verifyToken,
+  verifyInstructorOrAdmin,
+  async (req, res) => {
+    try {
+      const { courseId } = req.params;
+      if (!isValidObjectId(courseId)) {
+        return res.status(400).json({ message: "Invalid course ID." });
+      }
+
+      const course = await coursesCollection.findOne({
+        _id: new ObjectId(courseId),
+      });
+      if (!course) {
+        return res.status(404).json({ message: "Associated course not found." });
+      }
+
+      if (
+        req.user.role !== "admin" &&
+        String(course.instructorId) !== req.user.id
+      ) {
+        return res.status(403).json({
+          message: "Forbidden: You can only add lectures to your own courses.",
+        });
+      }
+
+      const { errors, data } = validateLecturePayload(req.body || {}, false);
+      if (Object.keys(errors).length > 0) {
+        return res.status(400).json({ message: "Validation failed", errors });
+      }
+
+      const now = new Date().toISOString();
+      const doc = {
+        ...data,
+        courseId,
+        createdBy: req.user.id,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const result = await lecturesCollection.insertOne(doc);
+
+      res.status(201).json({
+        message: "Lecture created successfully.",
+        insertedId: String(result.insertedId),
+        lecture: serializeLecture(
+          { ...doc, _id: result.insertedId },
+          { courseTitle: course.title },
+        ),
+      });
+    } catch (err) {
+      console.error("POST /courses/:courseId/lectures error:", err);
+      res.status(500).json({ message: "Failed to create lecture." });
+    }
+  },
+);
+
+app.patch(
+  "/lectures/:id",
+  verifyToken,
+  verifyInstructorOrAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!isValidObjectId(id)) {
+        return res.status(400).json({ message: "Invalid lecture ID." });
+      }
+
+      const existing = await lecturesCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      if (!existing) {
+        return res.status(404).json({ message: "Lecture not found." });
+      }
+
+      const parentCourse = isValidObjectId(existing.courseId)
+        ? await coursesCollection.findOne({
+            _id: new ObjectId(existing.courseId),
+          })
+        : null;
+
+      if (
+        req.user.role !== "admin" &&
+        (!parentCourse || String(parentCourse.instructorId) !== req.user.id)
+      ) {
+        return res.status(403).json({
+          message: "Forbidden: You can only edit lectures in your own courses.",
+        });
+      }
+
+      const { errors, data } = validateLecturePayload(req.body || {}, true);
+      if (Object.keys(errors).length > 0) {
+        return res.status(400).json({ message: "Validation failed", errors });
+      }
+
+      if (
+        req.body.courseId &&
+        String(req.body.courseId) !== String(existing.courseId)
+      ) {
+        const nextCourseId = String(req.body.courseId);
+        if (!isValidObjectId(nextCourseId)) {
+          return res.status(400).json({ message: "Invalid target course ID." });
+        }
+        const nextCourse = await coursesCollection.findOne({
+          _id: new ObjectId(nextCourseId),
+        });
+        if (!nextCourse) {
+          return res.status(404).json({ message: "Target course not found." });
+        }
+        if (
+          req.user.role !== "admin" &&
+          String(nextCourse.instructorId) !== req.user.id
+        ) {
+          return res.status(403).json({
+            message: "Forbidden: Cannot move lecture to another instructor's course.",
+          });
+        }
+        data.courseId = nextCourseId;
+      }
+
+      if (Object.keys(data).length === 0) {
+        return res.status(400).json({ message: "No valid fields to update." });
+      }
+
+      data.updatedAt = new Date().toISOString();
+      await lecturesCollection.updateOne(
+        { _id: new ObjectId(id) },
+        { $set: data },
+      );
+
+      const updated = await lecturesCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      res.json({
+        message: "Lecture updated successfully.",
+        lecture: serializeLecture(updated),
+      });
+    } catch (err) {
+      console.error("PATCH /lectures/:id error:", err);
+      res.status(500).json({ message: "Failed to update lecture." });
+    }
+  },
+);
+
+app.delete(
+  "/lectures/:id",
+  verifyToken,
+  verifyInstructorOrAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!isValidObjectId(id)) {
+        return res.status(400).json({ message: "Invalid lecture ID." });
+      }
+
+      const existing = await lecturesCollection.findOne({
+        _id: new ObjectId(id),
+      });
+      if (!existing) {
+        return res.status(404).json({ message: "Lecture not found." });
+      }
+
+      const parentCourse = isValidObjectId(existing.courseId)
+        ? await coursesCollection.findOne({
+            _id: new ObjectId(existing.courseId),
+          })
+        : null;
+
+      if (
+        req.user.role !== "admin" &&
+        (!parentCourse || String(parentCourse.instructorId) !== req.user.id)
+      ) {
+        return res.status(403).json({
+          message:
+            "Forbidden: You can only delete lectures in your own courses.",
+        });
+      }
+
+      await lecturesCollection.deleteOne({ _id: new ObjectId(id) });
+      res.json({ message: "Lecture deleted successfully.", deletedCount: 1 });
+    } catch (err) {
+      console.error("DELETE /lectures/:id error:", err);
+      res.status(500).json({ message: "Failed to delete lecture." });
+    }
+  },
+);
+
