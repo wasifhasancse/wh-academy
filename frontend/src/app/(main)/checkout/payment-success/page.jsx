@@ -1,4 +1,4 @@
-import { subscription } from '@/lib/action/payment'
+import { payment } from '@/lib/Action/PaymentAction'
 import { stripe } from '@/lib/stripe'
 import { redirect } from 'next/navigation'
 
@@ -24,7 +24,7 @@ export default async function Success({ searchParams }) {
 
   if (status === 'complete') {
 
-    // api call
+    await payment({...metadata, sessionId: session_id})
 
 
     return (

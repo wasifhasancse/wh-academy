@@ -1016,6 +1016,40 @@ app.delete(
   },
 );
 
+// ── Enrollments Payment ──────────────────────────────────────────────────────
+
+app.post("/payment", async (req, res) => {
+      const { sessionId, userId, priceId } = req.body;
+
+      const isExist = await subscriptionsCollection.findOne({ sessionId });
+      if (isExist) {
+        return res.json({ msg: "Already exist!" });
+      }
+
+      await subscriptionsCollection.insertOne({
+        sessionId,
+        userId,
+        priceId,
+      });
+
+      res.json({ msg: "Payment successfull!" });
+    });
+
+    app.post(
+      "/seller/products",
+      verifyToken,
+      sellerVerify,
+      async (req, res) => {
+        const data = req.body;
+        const result = await productCollection.insertOne({
+          ...data,
+          userId: req.user.id,
+        });
+
+        res.send(result);
+      },
+    );
+
 // ── Enrollments CRUD ─────────────────────────────────────────────────────────
 
 app.get("/enrollments/my", verifyToken, async (req, res) => {
