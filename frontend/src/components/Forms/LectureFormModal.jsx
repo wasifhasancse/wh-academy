@@ -103,7 +103,7 @@ export default function LectureFormModal({
           </label>
           <select
             id="lecture-course"
-            className="form-input font-semibold"
+            className="form-input pr-9! truncate font-semibold"
             value={form.courseId}
             onChange={(e) => setForm({ ...form, courseId: e.target.value })}
           >
@@ -149,9 +149,8 @@ export default function LectureFormModal({
           />
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-4">
-          <div className="sm:col-span-2">
-            <label htmlFor="lecture-video" className="form-label">
+        <div>
+          <label htmlFor="lecture-video" className="form-label">
             Video URL *
           </label>
           <input
@@ -160,12 +159,14 @@ export default function LectureFormModal({
             className="form-input"
             value={form.videoUrl}
             onChange={(e) => setForm({ ...form, videoUrl: e.target.value })}
-            placeholder="https://www.youtube.com/watch?v=..."
+            placeholder="https://www.youtube.com/watch?v=... or Vimeo / MP4 URL"
           />
           {errors.videoUrl && (
             <p className="mt-1 text-xs text-rose-600">{errors.videoUrl}</p>
           )}
-          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
           <div>
             <label htmlFor="lecture-order" className="form-label">
               Order *
