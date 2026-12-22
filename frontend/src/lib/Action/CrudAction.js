@@ -280,3 +280,117 @@ export async function DeleteCourseAction(courseId) {
   }
 }
 
+// ── Lectures CRUD (Instructor / Admin) ───────────────────────────────────────
+
+export async function GetManagedLecturesAction(courseId = "all", search = "") {
+  try {
+    const { token } = await getAuthContext();
+    if (!token)
+      return { success: false, message: "Unauthorized", lectures: [] };
+    const query = new URLSearchParams();
+    if (courseId && courseId !== "all") query.set("courseId", courseId);
+    if (search.trim()) query.set("search", search.trim());
+
+    const res = await fetch(`${API_BASE}/lectures?${query.toString()}`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message, lectures: [] };
+    }
+    return { success: true, lectures: parsed.data?.lectures || [] };
+  } catch (err) {
+    return { success: false, message: err?.message, lectures: [] };
+  }
+}
+
+export async function CreateLectureAction(courseId, payload) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Please sign in first." };
+    const res = await fetch(`${API_BASE}/courses/${courseId}/lectures`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return {
+        success: false,
+        message: parsed.message,
+        errors: parsed.errors,
+      };
+    }
+    revalidatePath(`/courses/${courseId}`);
+    revalidatePath("/dashboard/admin/lectures");
+    revalidatePath("/dashboard/instructor/lectures");
+    return {
+      success: true,
+      message: parsed.data?.message || "Lecture added.",
+      lecture: parsed.data?.lecture,
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
+export async function UpdateLectureAction(lectureId, payload) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Please sign in first." };
+    const res = await fetch(`${API_BASE}/lectures/${lectureId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return {
+        success: false,
+        message: parsed.message,
+        errors: parsed.errors,
+      };
+    }
+    if (payload.courseId) revalidatePath(`/courses/${payload.courseId}`);
+    revalidatePath("/dashboard/admin/lectures");
+    revalidatePath("/dashboard/instructor/lectures");
+    return {
+      success: true,
+      message: parsed.data?.message || "Lecture updated.",
+      lecture: parsed.data?.lecture,
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
+export async function DeleteLectureAction(lectureId) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Please sign in first." };
+    const res = await fetch(`${API_BASE}/lectures/${lectureId}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message };
+    }
+    revalidatePath("/dashboard/admin/lectures");
+    revalidatePath("/dashboard/instructor/lectures");
+    return {
+      success: true,
+      message: parsed.data?.message || "Lecture deleted.",
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
