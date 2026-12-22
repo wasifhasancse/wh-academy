@@ -30,6 +30,11 @@ export default function CoursesManagerClient({
   subheading = "Create, edit, and organize courses and video lectures.",
 }) {
   const [courses, setCourses] = useState(initialCourses);
+  const [prevInitial, setPrevInitial] = useState(initialCourses);
+  if (prevInitial !== initialCourses) {
+    setPrevInitial(initialCourses);
+    setCourses(initialCourses);
+  }
   const [viewMode, setViewMode] = useState("table");
   const [formOpen, setFormOpen] = useState(false);
   const [editingCourse, setEditingCourse] = useState(null);
