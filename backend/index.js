@@ -70,3 +70,68 @@ if (process.env.NEXT_CLIENT_URL) {
   }
 }
 
+// ── Utility helpers ──────────────────────────────────────────────────────────
+
+const isValidObjectId = (id) =>
+  typeof id === "string" &&
+  ObjectId.isValid(id) &&
+  String(new ObjectId(id)) === id;
+
+const isValidUrl = (value) => {
+  if (typeof value !== "string" || !value.trim()) return false;
+  try {
+    const parsed = new URL(value.trim());
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+};
+
+const escapeRegex = (value) =>
+  String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const sanitizeUser = (user) => {
+  if (!user) return null;
+  return {
+    id: String(user._id),
+    name: user.name || "Unnamed User",
+    email: user.email || "",
+    image: user.image || "",
+    role: ALLOWED_ROLES.includes(user.role) ? user.role : "student",
+    isBlocked: Boolean(user.isBlocked),
+    emailVerified: Boolean(user.emailVerified),
+    createdAt: user.createdAt || null,
+  };
+};
+
+const serializeCourse = (course, extra = {}) => ({
+  _id: String(course._id),
+  id: String(course._id),
+  title: course.title,
+  description: course.description || "",
+  price: Number(course.price || 0),
+  category: course.category || "General",
+  level: course.level || "All Levels",
+  thumbnailUrl: course.thumbnailUrl || "",
+  instructorId: course.instructorId || "",
+  instructorName: course.instructorName || "WH Academy Instructor",
+  instructorEmail: course.instructorEmail || "",
+  createdAt: course.createdAt || null,
+  updatedAt: course.updatedAt || null,
+  ...extra,
+});
+
+const serializeLecture = (lecture, extra = {}) => ({
+  _id: String(lecture._id),
+  id: String(lecture._id),
+  courseId: String(lecture.courseId),
+  title: lecture.title,
+  description: lecture.description || "",
+  videoUrl: lecture.videoUrl || "",
+  duration: lecture.duration || "",
+  orderIndex: Number(lecture.orderIndex || 1),
+  createdAt: lecture.createdAt || null,
+  updatedAt: lecture.updatedAt || null,
+  ...extra,
+});
+
