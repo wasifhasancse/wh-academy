@@ -1362,3 +1362,166 @@ app.delete("/enrollments/:id", verifyToken, async (req, res) => {
   }
 });
 
+// ── Admin User Management ────────────────────────────────────────────────────
+
+app.get("/admin/users", verifyToken, verifyAdmin, async (req, res) => {
+  try {
+    const {
+      search = "",
+      role = "all",
+      status = "all",
+      page = "1",
+      limit = "15",
+    } = req.query;
+
+    const filter = {};
+    const trimmedSearch = String(search).trim();
+    if (trimmedSearch) {
+      const rx = { $regex: escapeRegex(trimmedSearch), $options: "i" };
+      filter.$or = [{ name: rx }, { email: rx }];
+    }
+
+    if (role !== "all" && ALLOWED_ROLES.includes(String(role))) {
+      if (role === "student") {
+        filter.$and = [
+          ...(filter.$and || []),
+          {
+            $or: [
+              { role: "student" },
+              { role: { $exists: false } },
+              { role: null },
+            ],
+          },
+        ];
+      } else {
+        filter.role = String(role);
+      }
+    }
+
+    if (status === "blocked") {
+      filter.isBlocked = true;
+    } else if (status === "active") {
+      filter.$and = [
+        ...(filter.$and || []),
+        {
+          $or: [
+            { isBlocked: false },
+            { isBlocked: { $exists: false } },
+            { isBlocked: null },
+          ],
+        },
+      ];
+    }
+
+    const safePage = Math.max(1, parseInt(String(page), 10) || 1);
+    const safeLimit = Math.min(
+      50,
+      Math.max(1, parseInt(String(limit), 10) || 15),
+    );
+    const skip = (safePage - 1) * safeLimit;
+
+    const [total, rawUsers] = await Promise.all([
+      usersCollection.countDocuments(filter),
+      usersCollection
+        .find(filter)
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(safeLimit)
+        .toArray(),
+    ]);
+
+    res.json({
+      users: rawUsers.map(sanitizeUser),
+      pagination: {
+        total,
+        page: safePage,
+        limit: safeLimit,
+        totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      },
+    });
+  } catch (err) {
+    console.error("GET /admin/users error:", err);
+    res.status(500).json({ message: "Failed to load users." });
+  }
+});
+
+app.patch("/admin/users/:id/role", verifyToken, verifyAdmin, async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { role } = req.body || {};
+
+    if (!ALLOWED_ROLES.includes(role)) {
+      return res.status(400).json({
+        message: "Invalid role. Allowed values: student, instructor, admin.",
+      });
+    }
+
+    const target = await findUserByIdentifier(id, null);
+    if (!target) {
+      return res.status(404).json({ message: "User not found." });
+    }
+
+    if (String(target._id) === req.user.id && role !== "admin") {
+      return res
+        .status(400)
+        .json({ message: "You cannot remove your own admin role." });
+    }
+
+    await usersCollection.updateOne(
+      { _id: target._id },
+      { $set: { role, updatedAt: new Date() } },
+    );
+
+    const updated = await usersCollection.findOne({ _id: target._id });
+    res.json({
+      message: `User role updated to ${role}.`,
+      user: sanitizeUser(updated),
+    });
+  } catch (err) {
+    console.error("PATCH /admin/users/:id/role error:", err);
+    res.status(500).json({ message: "Failed to update user role." });
+  }
+});
+
+app.patch(
+  "/admin/users/:id/block",
+  verifyToken,
+  verifyAdmin,
+  async (req, res) => {
+    try {
+      const { id } = req.params;
+      const target = await findUserByIdentifier(id, null);
+      if (!target) {
+        return res.status(404).json({ message: "User not found." });
+      }
+
+      if (String(target._id) === req.user.id) {
+        return res
+          .status(400)
+          .json({ message: "You cannot block your own account." });
+      }
+
+      const nextBlocked =
+        typeof req.body?.isBlocked === "boolean"
+          ? req.body.isBlocked
+          : !Boolean(target.isBlocked);
+
+      await usersCollection.updateOne(
+        { _id: target._id },
+        { $set: { isBlocked: nextBlocked, updatedAt: new Date() } },
+      );
+
+      const updated = await usersCollection.findOne({ _id: target._id });
+      res.json({
+        message: nextBlocked
+          ? "User account blocked."
+          : "User account unblocked.",
+        user: sanitizeUser(updated),
+      });
+    } catch (err) {
+      console.error("PATCH /admin/users/:id/block error:", err);
+      res.status(500).json({ message: "Failed to update user status." });
+    }
+  },
+);
+
