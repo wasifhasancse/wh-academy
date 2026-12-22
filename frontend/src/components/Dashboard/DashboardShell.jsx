@@ -5,6 +5,7 @@ import { useState } from "react";
 import { HiBars3, HiXMark } from "react-icons/hi2";
 import { ROLE_LABELS } from "@/lib/constants";
 import DashboardSidebar from "./DashboardSidebar";
+import QuickActionsMenu from "./QuickActionsMenu";
 
 export default function DashboardShell({ user, role, children }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -37,14 +38,14 @@ export default function DashboardShell({ user, role, children }) {
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2.5">
               <Link
                 href="/profile"
                 className="hidden rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:border-[#A8DF8E] hover:bg-[#F0FFDF] sm:inline-flex"
               >
                 Profile
               </Link>
-              <Link href="/courses" className="btn-primary py-1.5! px-3! text-xs">Catalog</Link>
+              <QuickActionsMenu role={role} />
             </div>
           </header>
 
