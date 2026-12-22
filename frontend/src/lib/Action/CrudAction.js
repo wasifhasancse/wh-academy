@@ -141,3 +141,28 @@ export async function GetCourseLecturesAction(courseId) {
   }
 }
 
+// ── Authenticated Current User ───────────────────────────────────────────────
+
+export async function GetMeAction() {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, user: null };
+    const res = await fetch(`${API_BASE}/me`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return {
+        success: false,
+        message: parsed.message,
+        status: parsed.status,
+        user: null,
+      };
+    }
+    return { success: true, user: parsed.data?.user || null };
+  } catch (err) {
+    return { success: false, message: err?.message, user: null };
+  }
+}
+
