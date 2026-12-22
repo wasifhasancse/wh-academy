@@ -28,6 +28,11 @@ export default function LecturesManagerClient({
   subheading = "Add, edit, sequence, preview, and delete video lectures.",
 }) {
   const [lectures, setLectures] = useState(initialLectures);
+  const [prevInitial, setPrevInitial] = useState(initialLectures);
+  if (prevInitial !== initialLectures) {
+    setPrevInitial(initialLectures);
+    setLectures(initialLectures);
+  }
   const [courseFilter, setCourseFilter] = useState(initialCourseFilter);
   const [search, setSearch] = useState("");
   const [previewId, setPreviewId] = useState(null);
