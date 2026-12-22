@@ -1525,3 +1525,241 @@ app.patch(
   },
 );
 
+// ── Role Dashboard Stats (Real MongoDB data) ─────────────────────────────────
+
+app.get("/stats/admin", verifyToken, verifyAdmin, async (req, res) => {
+  try {
+    const [
+      allUsers,
+      allCourses,
+      lectureCount,
+      allEnrollments,
+    ] = await Promise.all([
+      usersCollection.find({}).toArray(),
+      coursesCollection.find({}).sort({ createdAt: -1 }).toArray(),
+      lecturesCollection.countDocuments({}),
+      enrollmentsCollection.find({}).sort({ enrolledAt: -1 }).toArray(),
+    ]);
+
+    const roleCounts = { student: 0, instructor: 0, admin: 0 };
+    let blockedUsers = 0;
+    for (const user of allUsers) {
+      const role = ALLOWED_ROLES.includes(user.role) ? user.role : "student";
+      roleCounts[role] += 1;
+      if (user.isBlocked) blockedUsers += 1;
+    }
+
+    const totalRevenue = allEnrollments.reduce(
+      (sum, item) => sum + Number(item.pricePaid || 0),
+      0,
+    );
+
+    const categoryMap = new Map();
+    for (const course of allCourses) {
+      const cat = course.category || "General";
+      categoryMap.set(cat, (categoryMap.get(cat) || 0) + 1);
+    }
+    const coursesByCategory = Array.from(categoryMap.entries())
+      .map(([label, value]) => ({ label, value }))
+      .sort((a, b) => b.value - a.value);
+
+    const recentCoursesRaw = allCourses.slice(0, 5);
+    const { lectureCounts, enrollmentCounts } = await getCourseCountsMap(
+      recentCoursesRaw.map((c) => c._id),
+    );
+
+    res.json({
+      stats: {
+        totalUsers: allUsers.length,
+        blockedUsers,
+        roleCounts,
+        totalCourses: allCourses.length,
+        freeCourses: allCourses.filter((c) => Number(c.price || 0) === 0).length,
+        paidCourses: allCourses.filter((c) => Number(c.price || 0) > 0).length,
+        totalLectures: lectureCount,
+        totalEnrollments: allEnrollments.length,
+        totalRevenue: Math.round(totalRevenue * 100) / 100,
+      },
+      coursesByCategory,
+      recentCourses: recentCoursesRaw.map((c) =>
+        serializeCourse(c, {
+          lectureCount: lectureCounts.get(String(c._id)) || 0,
+          enrollmentCount: enrollmentCounts.get(String(c._id)) || 0,
+        }),
+      ),
+      recentEnrollments: allEnrollments.slice(0, 5).map((e) => ({
+        id: String(e._id),
+        courseTitle: e.courseTitle || "Course",
+        studentName: e.studentName,
+        studentEmail: e.studentEmail,
+        pricePaid: Number(e.pricePaid || 0),
+        status: e.status || "active",
+        enrolledAt: e.enrolledAt,
+      })),
+    });
+  } catch (err) {
+    console.error("GET /stats/admin error:", err);
+    res.status(500).json({ message: "Failed to load admin statistics." });
+  }
+});
+
+app.get(
+  "/stats/instructor",
+  verifyToken,
+  verifyInstructorOrAdmin,
+  async (req, res) => {
+    try {
+      const myCourses = await coursesCollection
+        .find({ instructorId: req.user.id })
+        .sort({ createdAt: -1 })
+        .toArray();
+      const courseIds = myCourses.map((c) => String(c._id));
+
+      const [lectureCount, enrollments] = await Promise.all([
+        courseIds.length > 0
+          ? lecturesCollection.countDocuments({ courseId: { $in: courseIds } })
+          : 0,
+        courseIds.length > 0
+          ? enrollmentsCollection
+              .find({ courseId: { $in: courseIds } })
+              .sort({ enrolledAt: -1 })
+              .toArray()
+          : [],
+      ]);
+
+      const { lectureCounts, enrollmentCounts } = await getCourseCountsMap(
+        courseIds,
+      );
+
+      const totalRevenue = enrollments.reduce(
+        (sum, e) => sum + Number(e.pricePaid || 0),
+        0,
+      );
+      const uniqueStudents = new Set(enrollments.map((e) => e.studentId)).size;
+
+      const enrollmentsByCourse = myCourses
+        .map((c) => ({
+          label: c.title.length > 26 ? `${c.title.slice(0, 26)}…` : c.title,
+          value: enrollmentCounts.get(String(c._id)) || 0,
+        }))
+        .slice(0, 6);
+
+      res.json({
+        stats: {
+          myCourses: myCourses.length,
+          myLectures: lectureCount,
+          totalEnrollments: enrollments.length,
+          uniqueStudents,
+          totalRevenue: Math.round(totalRevenue * 100) / 100,
+        },
+        enrollmentsByCourse,
+        recentCourses: myCourses.slice(0, 5).map((c) =>
+          serializeCourse(c, {
+            lectureCount: lectureCounts.get(String(c._id)) || 0,
+            enrollmentCount: enrollmentCounts.get(String(c._id)) || 0,
+          }),
+        ),
+        recentEnrollments: enrollments.slice(0, 5).map((e) => ({
+          id: String(e._id),
+          courseTitle: e.courseTitle || "Course",
+          studentName: e.studentName,
+          studentEmail: e.studentEmail,
+          pricePaid: Number(e.pricePaid || 0),
+          enrolledAt: e.enrolledAt,
+        })),
+      });
+    } catch (err) {
+      console.error("GET /stats/instructor error:", err);
+      res.status(500).json({ message: "Failed to load instructor statistics." });
+    }
+  },
+);
+
+app.get("/stats/student", verifyToken, async (req, res) => {
+  try {
+    const myEnrollments = await enrollmentsCollection
+      .find({ studentId: req.user.id })
+      .sort({ enrolledAt: -1 })
+      .toArray();
+
+    const courseIds = myEnrollments
+      .map((e) => e.courseId)
+      .filter((id) => isValidObjectId(id));
+
+    const [courses, lectureCountsData] = await Promise.all([
+      courseIds.length > 0
+        ? coursesCollection
+            .find({ _id: { $in: courseIds.map((id) => new ObjectId(id)) } })
+            .toArray()
+        : [],
+      getCourseCountsMap(courseIds),
+    ]);
+
+    const courseMap = new Map(courses.map((c) => [String(c._id), c]));
+    let totalLessons = 0;
+    for (const id of courseIds) {
+      totalLessons += lectureCountsData.lectureCounts.get(String(id)) || 0;
+    }
+
+    const totalSpent = myEnrollments.reduce(
+      (sum, e) => sum + Number(e.pricePaid || 0),
+      0,
+    );
+    const completedCourses = myEnrollments.filter(
+      (e) => e.status === "completed",
+    ).length;
+
+    const categoryMap = new Map();
+    for (const course of courses) {
+      const cat = course.category || "General";
+      categoryMap.set(cat, (categoryMap.get(cat) || 0) + 1);
+    }
+
+    res.json({
+      stats: {
+        enrolledCourses: myEnrollments.length,
+        completedCourses,
+        totalLessons,
+        totalSpent: Math.round(totalSpent * 100) / 100,
+      },
+      enrollmentsByCategory: Array.from(categoryMap.entries()).map(
+        ([label, value]) => ({ label, value }),
+      ),
+      recentEnrollments: myEnrollments.slice(0, 6).map((e) => {
+        const course = courseMap.get(String(e.courseId));
+        return {
+          id: String(e._id),
+          courseId: String(e.courseId),
+          courseTitle: course?.title || e.courseTitle || "Course",
+          thumbnailUrl: course?.thumbnailUrl || "",
+          pricePaid: Number(e.pricePaid || 0),
+          status: e.status || "active",
+          paymentStatus: e.paymentStatus || "pending_stripe",
+          lectureCount:
+            lectureCountsData.lectureCounts.get(String(e.courseId)) || 0,
+          enrolledAt: e.enrolledAt,
+        };
+      }),
+    });
+  } catch (err) {
+    console.error("GET /stats/student error:", err);
+    res.status(500).json({ message: "Failed to load student statistics." });
+  }
+});
+
+// ── Server startup ───────────────────────────────────────────────────────────
+
+if (!process.env.VERCEL) {
+  ensureInitialized()
+    .then(() => {
+      app.listen(port, () => {
+        console.log(`WH Academy server listening on port ${port}`);
+      });
+    })
+    .catch((err) => {
+      console.error("Failed to start server:", err);
+      process.exit(1);
+    });
+}
+
+module.exports = app;
