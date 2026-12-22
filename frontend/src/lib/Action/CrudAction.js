@@ -394,3 +394,186 @@ export async function DeleteLectureAction(lectureId) {
   }
 }
 
+// ── Enrollments CRUD ─────────────────────────────────────────────────────────
+
+export async function EnrollCourseAction(courseId, notes = "") {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Please sign in to enroll." };
+    const res = await fetch(`${API_BASE}/enrollments`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ courseId, notes }),
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message };
+    }
+    revalidatePath(`/courses/${courseId}`);
+    revalidatePath("/dashboard/student");
+    revalidatePath("/dashboard/student/enrollments");
+    return {
+      success: true,
+      message: parsed.data?.message || "Enrolled successfully.",
+      enrollment: parsed.data?.enrollment,
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
+export async function CheckEnrollmentAction(courseId) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { enrolled: false, enrollment: null };
+    const res = await fetch(`${API_BASE}/enrollments/check/${courseId}`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) return { enrolled: false, enrollment: null };
+    return {
+      enrolled: Boolean(parsed.data?.enrolled),
+      enrollment: parsed.data?.enrollment || null,
+    };
+  } catch {
+    return { enrolled: false, enrollment: null };
+  }
+}
+
+export async function GetMyEnrollmentsAction() {
+  try {
+    const { token } = await getAuthContext();
+    if (!token)
+      return { success: false, message: "Unauthorized", enrollments: [] };
+    const res = await fetch(`${API_BASE}/enrollments/my`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message, enrollments: [] };
+    }
+    return { success: true, enrollments: parsed.data?.enrollments || [] };
+  } catch (err) {
+    return { success: false, message: err?.message, enrollments: [] };
+  }
+}
+
+export async function GetInstructorEnrollmentsAction() {
+  try {
+    const { token } = await getAuthContext();
+    if (!token)
+      return { success: false, message: "Unauthorized", enrollments: [] };
+    const res = await fetch(`${API_BASE}/enrollments/instructor`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message, enrollments: [] };
+    }
+    return { success: true, enrollments: parsed.data?.enrollments || [] };
+  } catch (err) {
+    return { success: false, message: err?.message, enrollments: [] };
+  }
+}
+
+export async function GetAllEnrollmentsAction(search = "", page = 1) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token)
+      return {
+        success: false,
+        message: "Unauthorized",
+        enrollments: [],
+        pagination: { total: 0, page: 1, limit: 20, totalPages: 1 },
+      };
+    const query = new URLSearchParams({
+      search,
+      page: String(page),
+      limit: "20",
+    });
+    const res = await fetch(`${API_BASE}/enrollments?${query.toString()}`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return {
+        success: false,
+        message: parsed.message,
+        enrollments: [],
+        pagination: { total: 0, page: 1, limit: 20, totalPages: 1 },
+      };
+    }
+    return {
+      success: true,
+      enrollments: parsed.data?.enrollments || [],
+      pagination: parsed.data?.pagination,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err?.message,
+      enrollments: [],
+      pagination: { total: 0, page: 1, limit: 20, totalPages: 1 },
+    };
+  }
+}
+
+export async function UpdateEnrollmentAction(enrollmentId, payload) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Please sign in first." };
+    const res = await fetch(`${API_BASE}/enrollments/${enrollmentId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message };
+    }
+    revalidatePath("/dashboard/student");
+    revalidatePath("/dashboard/student/enrollments");
+    return {
+      success: true,
+      message: parsed.data?.message || "Enrollment updated.",
+      enrollment: parsed.data?.enrollment,
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
+export async function DeleteEnrollmentAction(enrollmentId) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Please sign in first." };
+    const res = await fetch(`${API_BASE}/enrollments/${enrollmentId}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message };
+    }
+    revalidatePath("/dashboard/student");
+    revalidatePath("/dashboard/student/enrollments");
+    revalidatePath("/dashboard/admin/enrollments");
+    return {
+      success: true,
+      message: parsed.data?.message || "Enrollment removed.",
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
