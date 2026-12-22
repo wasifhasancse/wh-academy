@@ -368,3 +368,93 @@ const verifyToken = async (req, res, next) => {
   }
 };
 
+const verifyAdmin = (req, res, next) => {
+  if (!req.user || req.user.role !== "admin") {
+    return res
+      .status(403)
+      .json({ message: "Forbidden: Administrator access required" });
+  }
+  return next();
+};
+
+const verifyInstructorOrAdmin = (req, res, next) => {
+  if (
+    !req.user ||
+    (req.user.role !== "instructor" && req.user.role !== "admin")
+  ) {
+    return res
+      .status(403)
+      .json({ message: "Forbidden: Instructor or Admin access required" });
+  }
+  return next();
+};
+
+const getCourseCountsMap = async (courseIds) => {
+  const stringIds = courseIds.map(String);
+  if (stringIds.length === 0) {
+    return { lectureCounts: new Map(), enrollmentCounts: new Map() };
+  }
+
+  const [lectureAgg, enrollmentAgg] = await Promise.all([
+    lecturesCollection
+      .aggregate([
+        { $match: { courseId: { $in: stringIds } } },
+        { $group: { _id: "$courseId", count: { $sum: 1 } } },
+      ])
+      .toArray(),
+    enrollmentsCollection
+      .aggregate([
+        { $match: { courseId: { $in: stringIds } } },
+        { $group: { _id: "$courseId", count: { $sum: 1 } } },
+      ])
+      .toArray(),
+  ]);
+
+  const lectureCounts = new Map(
+    lectureAgg.map((item) => [String(item._id), item.count]),
+  );
+  const enrollmentCounts = new Map(
+    enrollmentAgg.map((item) => [String(item._id), item.count]),
+  );
+  return { lectureCounts, enrollmentCounts };
+};
+
+// ── Route registration ───────────────────────────────────────────────────────
+
+let initPromise = null;
+const ensureInitialized = async () => {
+  if (!initPromise) {
+    initPromise = (async () => {
+      database = client.db(dbName);
+      usersCollection = database.collection("user");
+      jwksCollection = database.collection("jwks");
+      coursesCollection = database.collection("courses");
+      lecturesCollection = database.collection("lectures");
+      enrollmentsCollection = database.collection("enrollments");
+    })();
+  }
+  return initPromise;
+};
+
+app.use(async (req, res, next) => {
+  try {
+    await ensureInitialized();
+    return next();
+  } catch (err) {
+    console.error("Database initialization failed:", err);
+    return res.status(500).json({ message: "Database connection failed" });
+  }
+});
+
+app.get("/", (req, res) => {
+  res.json({ message: "Welcome to WH Academy Server!", status: "ok" });
+});
+
+app.get("/health", (req, res) => {
+  res.json({ status: "ok", database: dbName });
+});
+
+app.get("/me", verifyToken, (req, res) => {
+  res.json({ user: req.user });
+});
+
