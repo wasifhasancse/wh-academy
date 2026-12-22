@@ -41,7 +41,7 @@ export async function POST(request) {
         productId,
       },
       mode: "payment",
-      success_url: `${origin}/pricing/payment-success?session_id={CHECKOUT_SESSION_ID}`,
+      success_url: `${origin}/checkout/payment-success?session_id={CHECKOUT_SESSION_ID}`,
     });
     return NextResponse.redirect(session.url, 303);
   } catch (err) {
