@@ -2,27 +2,28 @@ import { headers } from "next/headers";
 import { NextResponse } from "next/server";
 import { auth } from "./lib/auth";
 
-// This function can be marked `async` if using `await` inside
 export async function proxy(request) {
-    const session = await auth.api.getSession({
-        headers: await headers(), // you need to pass the headers object.
-    });
+  const session = await auth.api.getSession({
+    headers: await headers(),
+  });
 
-    if (!session) {
-        const pathname = request.nextUrl.pathname;
-        const redirectUrl = new URL("/protected", request.url);
-        redirectUrl.searchParams.set("redirect", pathname);
-        return NextResponse.redirect(redirectUrl);
-    }
+  if (!session) {
+    const pathname = request.nextUrl.pathname;
+    const search = request.nextUrl.search || "";
+    const redirectUrl = new URL("/signin", request.url);
+    redirectUrl.searchParams.set("redirect", `${pathname}${search}`);
+    return NextResponse.redirect(redirectUrl);
+  }
 
-    // if (!session) {
-    //   return NextResponse.redirect(new URL("/protected", request.url));
-    // }
+  return NextResponse.next();
 }
 
 export const config = {
-    matcher: [
-        "/profile",
-        "/profile/:path*",
-    ],
+  matcher: [
+    "/dashboard",
+    "/dashboard/:path*",
+    "/checkout/:path*",
+    "/profile",
+    "/profile/:path*",
+  ],
 };
