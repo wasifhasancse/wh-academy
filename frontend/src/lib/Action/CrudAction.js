@@ -577,3 +577,155 @@ export async function DeleteEnrollmentAction(enrollmentId) {
   }
 }
 
+// ── Admin User Management ────────────────────────────────────────────────────
+
+export async function GetAdminUsersAction(params = {}) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) {
+      return {
+        success: false,
+        message: "Unauthorized",
+        users: [],
+        pagination: { total: 0, page: 1, limit: 15, totalPages: 1 },
+      };
+    }
+    const query = new URLSearchParams();
+    if (params.search) query.set("search", params.search);
+    if (params.role && params.role !== "all") query.set("role", params.role);
+    if (params.status && params.status !== "all")
+      query.set("status", params.status);
+    query.set("page", String(params.page || 1));
+    query.set("limit", String(params.limit || 15));
+
+    const res = await fetch(`${API_BASE}/admin/users?${query.toString()}`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return {
+        success: false,
+        message: parsed.message,
+        users: [],
+        pagination: { total: 0, page: 1, limit: 15, totalPages: 1 },
+      };
+    }
+    return {
+      success: true,
+      users: parsed.data?.users || [],
+      pagination: parsed.data?.pagination,
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err?.message,
+      users: [],
+      pagination: { total: 0, page: 1, limit: 15, totalPages: 1 },
+    };
+  }
+}
+
+export async function UpdateUserRoleAction(userId, role) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Unauthorized" };
+    const res = await fetch(`${API_BASE}/admin/users/${userId}/role`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ role }),
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message };
+    }
+    revalidatePath("/dashboard/admin/users");
+    return {
+      success: true,
+      message: parsed.data?.message || "User role updated.",
+      user: parsed.data?.user,
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
+export async function ToggleBlockUserAction(userId, isBlocked) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Unauthorized" };
+    const res = await fetch(`${API_BASE}/admin/users/${userId}/block`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ isBlocked }),
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message };
+    }
+    revalidatePath("/dashboard/admin/users");
+    return {
+      success: true,
+      message: parsed.data?.message || "User status updated.",
+      user: parsed.data?.user,
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
+// ── Dashboard Stats ──────────────────────────────────────────────────────────
+
+export async function GetAdminStatsAction() {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Unauthorized" };
+    const res = await fetch(`${API_BASE}/stats/admin`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) return { success: false, message: parsed.message };
+    return { success: true, ...parsed.data };
+  } catch (err) {
+    return { success: false, message: err?.message };
+  }
+}
+
+export async function GetInstructorStatsAction() {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Unauthorized" };
+    const res = await fetch(`${API_BASE}/stats/instructor`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) return { success: false, message: parsed.message };
+    return { success: true, ...parsed.data };
+  } catch (err) {
+    return { success: false, message: err?.message };
+  }
+}
+
+export async function GetStudentStatsAction() {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Unauthorized" };
+    const res = await fetch(`${API_BASE}/stats/student`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) return { success: false, message: parsed.message };
+    return { success: true, ...parsed.data };
+  } catch (err) {
+    return { success: false, message: err?.message };
+  }
+}
