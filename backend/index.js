@@ -1016,3 +1016,349 @@ app.delete(
   },
 );
 
+// ── Enrollments CRUD ─────────────────────────────────────────────────────────
+
+app.get("/enrollments/my", verifyToken, async (req, res) => {
+  try {
+    const rawEnrollments = await enrollmentsCollection
+      .find({ studentId: req.user.id })
+      .sort({ enrolledAt: -1 })
+      .toArray();
+
+    const courseIds = rawEnrollments
+      .map((e) => e.courseId)
+      .filter((id) => isValidObjectId(id));
+
+    const courses =
+      courseIds.length > 0
+        ? await coursesCollection
+            .find({ _id: { $in: courseIds.map((id) => new ObjectId(id)) } })
+            .toArray()
+        : [];
+    const courseMap = new Map(courses.map((c) => [String(c._id), c]));
+    const { lectureCounts } = await getCourseCountsMap(courseIds);
+
+    const enrollments = rawEnrollments.map((enrollment) => {
+      const course = courseMap.get(String(enrollment.courseId));
+      return {
+        _id: String(enrollment._id),
+        id: String(enrollment._id),
+        courseId: String(enrollment.courseId),
+        studentId: enrollment.studentId,
+        studentName: enrollment.studentName,
+        studentEmail: enrollment.studentEmail,
+        pricePaid: Number(enrollment.pricePaid || 0),
+        paymentStatus: enrollment.paymentStatus || "pending_stripe",
+        status: enrollment.status || "active",
+        notes: enrollment.notes || "",
+        enrolledAt: enrollment.enrolledAt,
+        course: course
+          ? serializeCourse(course, {
+              lectureCount: lectureCounts.get(String(course._id)) || 0,
+            })
+          : null,
+      };
+    });
+
+    res.json({ enrollments });
+  } catch (err) {
+    console.error("GET /enrollments/my error:", err);
+    res.status(500).json({ message: "Failed to load your enrollments." });
+  }
+});
+
+app.get("/enrollments/check/:courseId", verifyToken, async (req, res) => {
+  try {
+    const { courseId } = req.params;
+    if (!isValidObjectId(courseId)) {
+      return res.status(400).json({ message: "Invalid course ID." });
+    }
+    const existing = await enrollmentsCollection.findOne({
+      courseId,
+      studentId: req.user.id,
+    });
+    res.json({
+      enrolled: Boolean(existing),
+      enrollment: existing
+        ? {
+            _id: String(existing._id),
+            id: String(existing._id),
+            status: existing.status,
+            paymentStatus: existing.paymentStatus,
+            enrolledAt: existing.enrolledAt,
+          }
+        : null,
+    });
+  } catch (err) {
+    console.error("GET /enrollments/check/:courseId error:", err);
+    res.status(500).json({ message: "Failed to check enrollment." });
+  }
+});
+
+app.get(
+  "/enrollments/instructor",
+  verifyToken,
+  verifyInstructorOrAdmin,
+  async (req, res) => {
+    try {
+      const courseFilter =
+        req.user.role === "admin" ? {} : { instructorId: req.user.id };
+      const courses = await coursesCollection.find(courseFilter).toArray();
+      const courseMap = new Map(courses.map((c) => [String(c._id), c]));
+      const courseIds = Array.from(courseMap.keys());
+
+      if (courseIds.length === 0) {
+        return res.json({ enrollments: [] });
+      }
+
+      const rawEnrollments = await enrollmentsCollection
+        .find({ courseId: { $in: courseIds } })
+        .sort({ enrolledAt: -1 })
+        .toArray();
+
+      const enrollments = rawEnrollments.map((enrollment) => {
+        const course = courseMap.get(String(enrollment.courseId));
+        return {
+          _id: String(enrollment._id),
+          id: String(enrollment._id),
+          courseId: String(enrollment.courseId),
+          courseTitle: course?.title || enrollment.courseTitle || "Deleted Course",
+          studentId: enrollment.studentId,
+          studentName: enrollment.studentName,
+          studentEmail: enrollment.studentEmail,
+          pricePaid: Number(enrollment.pricePaid || 0),
+          paymentStatus: enrollment.paymentStatus || "pending_stripe",
+          status: enrollment.status || "active",
+          notes: enrollment.notes || "",
+          enrolledAt: enrollment.enrolledAt,
+        };
+      });
+
+      res.json({ enrollments });
+    } catch (err) {
+      console.error("GET /enrollments/instructor error:", err);
+      res.status(500).json({ message: "Failed to load enrolled students." });
+    }
+  },
+);
+
+app.get("/enrollments", verifyToken, verifyAdmin, async (req, res) => {
+  try {
+    const { search = "", page = "1", limit = "20" } = req.query;
+    const filter = {};
+    const trimmedSearch = String(search).trim();
+    if (trimmedSearch) {
+      const rx = { $regex: escapeRegex(trimmedSearch), $options: "i" };
+      filter.$or = [
+        { studentName: rx },
+        { studentEmail: rx },
+        { courseTitle: rx },
+      ];
+    }
+
+    const safePage = Math.max(1, parseInt(String(page), 10) || 1);
+    const safeLimit = Math.min(
+      50,
+      Math.max(1, parseInt(String(limit), 10) || 20),
+    );
+    const skip = (safePage - 1) * safeLimit;
+
+    const [total, rawEnrollments] = await Promise.all([
+      enrollmentsCollection.countDocuments(filter),
+      enrollmentsCollection
+        .find(filter)
+        .sort({ enrolledAt: -1 })
+        .skip(skip)
+        .limit(safeLimit)
+        .toArray(),
+    ]);
+
+    const enrollments = rawEnrollments.map((enrollment) => ({
+      _id: String(enrollment._id),
+      id: String(enrollment._id),
+      courseId: String(enrollment.courseId),
+      courseTitle: enrollment.courseTitle || "Course",
+      instructorId: enrollment.instructorId || "",
+      studentId: enrollment.studentId,
+      studentName: enrollment.studentName,
+      studentEmail: enrollment.studentEmail,
+      pricePaid: Number(enrollment.pricePaid || 0),
+      paymentStatus: enrollment.paymentStatus || "pending_stripe",
+      status: enrollment.status || "active",
+      notes: enrollment.notes || "",
+      enrolledAt: enrollment.enrolledAt,
+    }));
+
+    res.json({
+      enrollments,
+      pagination: {
+        total,
+        page: safePage,
+        limit: safeLimit,
+        totalPages: Math.max(1, Math.ceil(total / safeLimit)),
+      },
+    });
+  } catch (err) {
+    console.error("GET /enrollments error:", err);
+    res.status(500).json({ message: "Failed to load enrollments." });
+  }
+});
+
+app.post("/enrollments", verifyToken, async (req, res) => {
+  try {
+    if (req.user.role === "instructor") {
+      return res.status(403).json({
+        message: "Instructors cannot enroll in courses. Use a student account.",
+      });
+    }
+
+    const { courseId, notes = "" } = req.body || {};
+    if (!isValidObjectId(String(courseId || ""))) {
+      return res.status(400).json({ message: "A valid courseId is required." });
+    }
+
+    const safeCourseId = String(courseId);
+    const course = await coursesCollection.findOne({
+      _id: new ObjectId(safeCourseId),
+    });
+    if (!course) {
+      return res.status(404).json({ message: "Course not found." });
+    }
+
+    const duplicate = await enrollmentsCollection.findOne({
+      courseId: safeCourseId,
+      studentId: req.user.id,
+    });
+    if (duplicate) {
+      return res
+        .status(409)
+        .json({ message: "You are already enrolled in this course." });
+    }
+
+    // Authoritative server-side price lookup (never trust client price)
+    const authoritativePrice = Number(course.price || 0);
+    const safeNotes =
+      typeof notes === "string" ? notes.trim().slice(0, 500) : "";
+
+    const doc = {
+      courseId: safeCourseId,
+      courseTitle: course.title,
+      instructorId: String(course.instructorId || ""),
+      studentId: req.user.id,
+      studentName: req.user.name,
+      studentEmail: req.user.email,
+      pricePaid: authoritativePrice,
+      paymentStatus: authoritativePrice === 0 ? "free" : "pending_stripe",
+      status: "active",
+      notes: safeNotes,
+      enrolledAt: new Date().toISOString(),
+    };
+
+    const result = await enrollmentsCollection.insertOne(doc);
+    res.status(201).json({
+      message: "Enrolled in course successfully.",
+      insertedId: String(result.insertedId),
+      enrollment: {
+        ...doc,
+        _id: String(result.insertedId),
+        id: String(result.insertedId),
+      },
+    });
+  } catch (err) {
+    console.error("POST /enrollments error:", err);
+    res.status(500).json({ message: "Failed to enroll in course." });
+  }
+});
+
+app.patch("/enrollments/:id", verifyToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ message: "Invalid enrollment ID." });
+    }
+
+    const existing = await enrollmentsCollection.findOne({
+      _id: new ObjectId(id),
+    });
+    if (!existing) {
+      return res.status(404).json({ message: "Enrollment not found." });
+    }
+
+    if (
+      req.user.role !== "admin" &&
+      String(existing.studentId) !== req.user.id
+    ) {
+      return res
+        .status(403)
+        .json({ message: "Forbidden: You can only edit your own enrollments." });
+    }
+
+    const update = {};
+    if (typeof req.body.notes === "string") {
+      update.notes = req.body.notes.trim().slice(0, 500);
+    }
+    if (req.body.status !== undefined) {
+      if (!ALLOWED_ENROLLMENT_STATUS.includes(req.body.status)) {
+        return res.status(400).json({ message: "Invalid enrollment status." });
+      }
+      update.status = req.body.status;
+    }
+
+    if (Object.keys(update).length === 0) {
+      return res.status(400).json({ message: "No valid fields to update." });
+    }
+
+    update.updatedAt = new Date().toISOString();
+    await enrollmentsCollection.updateOne(
+      { _id: new ObjectId(id) },
+      { $set: update },
+    );
+
+    const updated = await enrollmentsCollection.findOne({
+      _id: new ObjectId(id),
+    });
+    res.json({
+      message: "Enrollment updated successfully.",
+      enrollment: {
+        ...updated,
+        _id: String(updated._id),
+        id: String(updated._id),
+      },
+    });
+  } catch (err) {
+    console.error("PATCH /enrollments/:id error:", err);
+    res.status(500).json({ message: "Failed to update enrollment." });
+  }
+});
+
+app.delete("/enrollments/:id", verifyToken, async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ message: "Invalid enrollment ID." });
+    }
+
+    const existing = await enrollmentsCollection.findOne({
+      _id: new ObjectId(id),
+    });
+    if (!existing) {
+      return res.status(404).json({ message: "Enrollment not found." });
+    }
+
+    if (
+      req.user.role !== "admin" &&
+      String(existing.studentId) !== req.user.id
+    ) {
+      return res.status(403).json({
+        message: "Forbidden: You can only remove your own enrollments.",
+      });
+    }
+
+    await enrollmentsCollection.deleteOne({ _id: new ObjectId(id) });
+    res.json({ message: "Enrollment removed successfully.", deletedCount: 1 });
+  } catch (err) {
+    console.error("DELETE /enrollments/:id error:", err);
+    res.status(500).json({ message: "Failed to remove enrollment." });
+  }
+});
+
