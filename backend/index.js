@@ -458,3 +458,165 @@ app.get("/me", verifyToken, (req, res) => {
   res.json({ user: req.user });
 });
 
+// ── Courses (Public + Instructor/Admin CRUD) ─────────────────────────────────
+
+app.get("/courses/trending", async (req, res) => {
+  try {
+    const rawCourses = await coursesCollection
+      .find({})
+      .sort({ createdAt: -1 })
+      .limit(6)
+      .toArray();
+    const { lectureCounts, enrollmentCounts } = await getCourseCountsMap(
+      rawCourses.map((c) => c._id),
+    );
+    const courses = rawCourses.map((course) =>
+      serializeCourse(course, {
+        lectureCount: lectureCounts.get(String(course._id)) || 0,
+        enrollmentCount: enrollmentCounts.get(String(course._id)) || 0,
+      }),
+    );
+    res.json({ courses });
+  } catch (err) {
+    console.error("GET /courses/trending error:", err);
+    res.status(500).json({ message: "Failed to load trending courses." });
+  }
+});
+
+app.get("/courses", async (req, res) => {
+  try {
+    const {
+      search = "",
+      category = "",
+      price = "all",
+      level = "",
+      sort = "newest",
+      page = "1",
+      limit = "9",
+    } = req.query;
+
+    const filter = {};
+    const trimmedSearch = String(search).trim();
+    if (trimmedSearch) {
+      const rx = { $regex: escapeRegex(trimmedSearch), $options: "i" };
+      filter.$or = [{ title: rx }, { description: rx }, { category: rx }];
+    }
+
+    const trimmedCategory = String(category).trim();
+    if (trimmedCategory && trimmedCategory !== "all") {
+      filter.category = trimmedCategory;
+    }
+
+    const trimmedLevel = String(level).trim();
+    if (trimmedLevel && trimmedLevel !== "all") {
+      filter.level = trimmedLevel;
+    }
+
+    if (price === "free") {
+      filter.price = 0;
+    } else if (price === "paid") {
+      filter.price = { $gt: 0 };
+    }
+
+    let sortSpec = { createdAt: -1 };
+    if (sort === "oldest") sortSpec = { createdAt: 1 };
+    else if (sort === "price-asc") sortSpec = { price: 1, createdAt: -1 };
+    else if (sort === "price-desc") sortSpec = { price: -1, createdAt: -1 };
+    else if (sort === "title-asc") sortSpec = { title: 1 };
+
+    const safePage = Math.max(1, parseInt(String(page), 10) || 1);
+    const safeLimit = Math.min(
+      50,
+      Math.max(1, parseInt(String(limit), 10) || 9),
+    );
+    const skip = (safePage - 1) * safeLimit;
+
+    const [total, rawCourses] = await Promise.all([
+      coursesCollection.countDocuments(filter),
+      coursesCollection
+        .find(filter)
+        .sort(sortSpec)
+        .skip(skip)
+        .limit(safeLimit)
+        .toArray(),
+    ]);
+
+    const { lectureCounts, enrollmentCounts } = await getCourseCountsMap(
+      rawCourses.map((c) => c._id),
+    );
+
+    const courses = rawCourses.map((course) =>
+      serializeCourse(course, {
+        lectureCount: lectureCounts.get(String(course._id)) || 0,
+        enrollmentCount: enrollmentCounts.get(String(course._id)) || 0,
+      }),
+    );
+
+    const totalPages = Math.max(1, Math.ceil(total / safeLimit));
+
+    res.json({
+      courses,
+      pagination: {
+        total,
+        page: safePage,
+        limit: safeLimit,
+        totalPages,
+      },
+      categories: ALLOWED_CATEGORIES,
+    });
+  } catch (err) {
+    console.error("GET /courses error:", err);
+    res.status(500).json({ message: "Failed to load courses." });
+  }
+});
+
+app.get("/my-courses", verifyToken, verifyInstructorOrAdmin, async (req, res) => {
+  try {
+    const filter =
+      req.user.role === "admin" && req.query.scope !== "mine"
+        ? {}
+        : { instructorId: req.user.id };
+
+    const rawCourses = await coursesCollection
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .toArray();
+    const { lectureCounts, enrollmentCounts } = await getCourseCountsMap(
+      rawCourses.map((c) => c._id),
+    );
+    const courses = rawCourses.map((course) =>
+      serializeCourse(course, {
+        lectureCount: lectureCounts.get(String(course._id)) || 0,
+        enrollmentCount: enrollmentCounts.get(String(course._id)) || 0,
+      }),
+    );
+    res.json({ courses });
+  } catch (err) {
+    console.error("GET /my-courses error:", err);
+    res.status(500).json({ message: "Failed to load your courses." });
+  }
+});
+
+app.get("/courses/:id", async (req, res) => {
+  try {
+    const { id } = req.params;
+    if (!isValidObjectId(id)) {
+      return res.status(400).json({ message: "Invalid course ID." });
+    }
+    const course = await coursesCollection.findOne({ _id: new ObjectId(id) });
+    if (!course) {
+      return res.status(404).json({ message: "Course not found." });
+    }
+    const [lectureCount, enrollmentCount] = await Promise.all([
+      lecturesCollection.countDocuments({ courseId: String(course._id) }),
+      enrollmentsCollection.countDocuments({ courseId: String(course._id) }),
+    ]);
+    res.json({
+      course: serializeCourse(course, { lectureCount, enrollmentCount }),
+    });
+  } catch (err) {
+    console.error("GET /courses/:id error:", err);
+    res.status(500).json({ message: "Failed to load course." });
+  }
+});
+
