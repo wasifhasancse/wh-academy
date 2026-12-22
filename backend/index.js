@@ -135,3 +135,140 @@ const serializeLecture = (lecture, extra = {}) => ({
   ...extra,
 });
 
+const validateCoursePayload = (body, isPartial = false) => {
+  const errors = {};
+  const data = {};
+
+  if (!isPartial || body.title !== undefined) {
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) {
+      errors.title = "Course title is required.";
+    } else if (title.length < 3 || title.length > 160) {
+      errors.title = "Title must be between 3 and 160 characters.";
+    } else {
+      data.title = title;
+    }
+  }
+
+  if (!isPartial || body.description !== undefined) {
+    const description =
+      typeof body.description === "string" ? body.description.trim() : "";
+    if (description.length > 3000) {
+      errors.description = "Description cannot exceed 3000 characters.";
+    } else {
+      data.description = description;
+    }
+  }
+
+  if (!isPartial || body.price !== undefined) {
+    const parsedPrice = Number(body.price);
+    if (
+      body.price === "" ||
+      body.price === null ||
+      Number.isNaN(parsedPrice) ||
+      !Number.isFinite(parsedPrice)
+    ) {
+      errors.price = "Please enter a valid numeric price.";
+    } else if (parsedPrice < 0 || parsedPrice > 100000) {
+      errors.price = "Price must be between 0 and 100000.";
+    } else {
+      data.price = Math.round(parsedPrice * 100) / 100;
+    }
+  }
+
+  if (!isPartial || body.category !== undefined) {
+    const category =
+      typeof body.category === "string" && body.category.trim()
+        ? body.category.trim()
+        : "General";
+    if (!ALLOWED_CATEGORIES.includes(category)) {
+      errors.category = "Please select a valid category.";
+    } else {
+      data.category = category;
+    }
+  }
+
+  if (!isPartial || body.level !== undefined) {
+    const level =
+      typeof body.level === "string" && body.level.trim()
+        ? body.level.trim()
+        : "All Levels";
+    if (!ALLOWED_LEVELS.includes(level)) {
+      errors.level = "Please select a valid difficulty level.";
+    } else {
+      data.level = level;
+    }
+  }
+
+  if (!isPartial || body.thumbnailUrl !== undefined) {
+    const thumbnailUrl =
+      typeof body.thumbnailUrl === "string" ? body.thumbnailUrl.trim() : "";
+    if (thumbnailUrl && !isValidUrl(thumbnailUrl)) {
+      errors.thumbnailUrl = "Thumbnail URL must be a valid http(s) URL.";
+    } else {
+      data.thumbnailUrl = thumbnailUrl;
+    }
+  }
+
+  return { errors, data };
+};
+
+const validateLecturePayload = (body, isPartial = false) => {
+  const errors = {};
+  const data = {};
+
+  if (!isPartial || body.title !== undefined) {
+    const title = typeof body.title === "string" ? body.title.trim() : "";
+    if (!title) {
+      errors.title = "Lecture title is required.";
+    } else if (title.length < 2 || title.length > 180) {
+      errors.title = "Lecture title must be between 2 and 180 characters.";
+    } else {
+      data.title = title;
+    }
+  }
+
+  if (!isPartial || body.description !== undefined) {
+    const description =
+      typeof body.description === "string" ? body.description.trim() : "";
+    if (description.length > 3000) {
+      errors.description = "Description cannot exceed 3000 characters.";
+    } else {
+      data.description = description;
+    }
+  }
+
+  if (!isPartial || body.videoUrl !== undefined) {
+    const videoUrl =
+      typeof body.videoUrl === "string" ? body.videoUrl.trim() : "";
+    if (!videoUrl) {
+      errors.videoUrl = "Video URL is required.";
+    } else if (!isValidUrl(videoUrl)) {
+      errors.videoUrl = "Video URL must be a valid http(s) URL.";
+    } else {
+      data.videoUrl = videoUrl;
+    }
+  }
+
+  if (!isPartial || body.orderIndex !== undefined) {
+    const parsedOrder = Number(body.orderIndex ?? 1);
+    if (!Number.isInteger(parsedOrder) || parsedOrder < 1 || parsedOrder > 9999) {
+      errors.orderIndex = "Order index must be a positive integer.";
+    } else {
+      data.orderIndex = parsedOrder;
+    }
+  }
+
+  if (!isPartial || body.duration !== undefined) {
+    const duration =
+      typeof body.duration === "string" ? body.duration.trim() : "";
+    if (duration.length > 40) {
+      errors.duration = "Duration text is too long.";
+    } else {
+      data.duration = duration;
+    }
+  }
+
+  return { errors, data };
+};
+
