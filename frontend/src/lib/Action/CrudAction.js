@@ -35,3 +35,109 @@ async function parseResponse(response) {
   return { ok: true, status: response.status, data: payload };
 }
 
+// ── Public Course Queries ────────────────────────────────────────────────────
+
+export async function GetCoursesAction(params = {}) {
+  try {
+    const query = new URLSearchParams();
+    if (params.search) query.set("search", params.search);
+    if (params.category && params.category !== "all")
+      query.set("category", params.category);
+    if (params.price && params.price !== "all")
+      query.set("price", params.price);
+    if (params.level && params.level !== "all")
+      query.set("level", params.level);
+    if (params.sort) query.set("sort", params.sort);
+    query.set("page", String(params.page || 1));
+    query.set("limit", String(params.limit || 9));
+
+    const res = await fetch(`${API_BASE}/courses?${query.toString()}`, {
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return {
+        success: false,
+        message: parsed.message,
+        courses: [],
+        pagination: { total: 0, page: 1, limit: 9, totalPages: 1 },
+      };
+    }
+    return {
+      success: true,
+      courses: parsed.data?.courses || [],
+      pagination: parsed.data?.pagination || {
+        total: 0,
+        page: 1,
+        limit: 9,
+        totalPages: 1,
+      },
+      categories: parsed.data?.categories || [],
+    };
+  } catch (err) {
+    return {
+      success: false,
+      message: err?.message || "Could not reach the backend server.",
+      courses: [],
+      pagination: { total: 0, page: 1, limit: 9, totalPages: 1 },
+    };
+  }
+}
+
+export async function GetTrendingCoursesAction() {
+  try {
+    const res = await fetch(`${API_BASE}/courses/trending`, {
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message, courses: [] };
+    }
+    return { success: true, courses: parsed.data?.courses || [] };
+  } catch (err) {
+    return {
+      success: false,
+      message: err?.message || "Could not reach the backend server.",
+      courses: [],
+    };
+  }
+}
+
+export async function GetCourseByIdAction(courseId) {
+  try {
+    const res = await fetch(`${API_BASE}/courses/${courseId}`, {
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message, course: null };
+    }
+    return { success: true, course: parsed.data?.course || null };
+  } catch (err) {
+    return {
+      success: false,
+      message: err?.message || "Could not reach the backend server.",
+      course: null,
+    };
+  }
+}
+
+export async function GetCourseLecturesAction(courseId) {
+  try {
+    const res = await fetch(`${API_BASE}/courses/${courseId}/lectures`, {
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message, lectures: [] };
+    }
+    return { success: true, lectures: parsed.data?.lectures || [] };
+  } catch (err) {
+    return {
+      success: false,
+      message: err?.message || "Could not reach the backend server.",
+      lectures: [],
+    };
+  }
+}
+
