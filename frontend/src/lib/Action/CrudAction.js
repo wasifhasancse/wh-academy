@@ -166,3 +166,117 @@ export async function GetMeAction() {
   }
 }
 
+// ── Courses CRUD (Instructor / Admin) ────────────────────────────────────────
+
+export async function GetMyCoursesAction(scope = "all") {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Unauthorized", courses: [] };
+    const res = await fetch(`${API_BASE}/my-courses?scope=${scope}`, {
+      headers: { authorization: `Bearer ${token}` },
+      cache: "no-store",
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message, courses: [] };
+    }
+    return { success: true, courses: parsed.data?.courses || [] };
+  } catch (err) {
+    return { success: false, message: err?.message, courses: [] };
+  }
+}
+
+export async function CreateCourseAction(payload) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Please sign in first." };
+    const res = await fetch(`${API_BASE}/courses`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return {
+        success: false,
+        message: parsed.message,
+        errors: parsed.errors,
+      };
+    }
+    revalidatePath("/");
+    revalidatePath("/courses");
+    revalidatePath("/dashboard/admin/courses");
+    revalidatePath("/dashboard/instructor/courses");
+    return {
+      success: true,
+      message: parsed.data?.message || "Course created.",
+      course: parsed.data?.course,
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
+export async function UpdateCourseAction(courseId, payload) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Please sign in first." };
+    const res = await fetch(`${API_BASE}/courses/${courseId}`, {
+      method: "PATCH",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return {
+        success: false,
+        message: parsed.message,
+        errors: parsed.errors,
+      };
+    }
+    revalidatePath("/");
+    revalidatePath("/courses");
+    revalidatePath(`/courses/${courseId}`);
+    revalidatePath("/dashboard/admin/courses");
+    revalidatePath("/dashboard/instructor/courses");
+    return {
+      success: true,
+      message: parsed.data?.message || "Course updated.",
+      course: parsed.data?.course,
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
+export async function DeleteCourseAction(courseId) {
+  try {
+    const { token } = await getAuthContext();
+    if (!token) return { success: false, message: "Please sign in first." };
+    const res = await fetch(`${API_BASE}/courses/${courseId}`, {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${token}` },
+    });
+    const parsed = await parseResponse(res);
+    if (!parsed.ok) {
+      return { success: false, message: parsed.message };
+    }
+    revalidatePath("/");
+    revalidatePath("/courses");
+    revalidatePath("/dashboard/admin/courses");
+    revalidatePath("/dashboard/instructor/courses");
+    return {
+      success: true,
+      message: parsed.data?.message || "Course deleted.",
+    };
+  } catch (err) {
+    return { success: false, message: err?.message || "Request failed." };
+  }
+}
+
