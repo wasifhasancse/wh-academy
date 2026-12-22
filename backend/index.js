@@ -272,3 +272,99 @@ const validateLecturePayload = (body, isPartial = false) => {
   return { errors, data };
 };
 
+// ── Database handles & auth middleware ───────────────────────────────────────
+
+let database;
+let usersCollection;
+let jwksCollection;
+let coursesCollection;
+let lecturesCollection;
+let enrollmentsCollection;
+
+const verifyJwtWithDbFallback = async (token) => {
+  // Tier 1: remote Better Auth JWKS endpoint
+  if (remoteJWKS) {
+    try {
+      const verified = await jwtVerify(token, remoteJWKS);
+      return verified.payload;
+    } catch {
+      // Fall through to shared MongoDB jwks collection
+    }
+  }
+
+  // Tier 2: direct MongoDB jwks collection lookup
+  const jwksDocs = await jwksCollection
+    .find({})
+    .sort({ createdAt: -1 })
+    .toArray();
+  for (const doc of jwksDocs) {
+    if (!doc.publicKey) continue;
+    try {
+      const publicJwk =
+        typeof doc.publicKey === "string"
+          ? JSON.parse(doc.publicKey)
+          : doc.publicKey;
+      const key = await importJWK(publicJwk, publicJwk.alg || "EdDSA");
+      const verified = await jwtVerify(token, key);
+      return verified.payload;
+    } catch {
+      continue;
+    }
+  }
+
+  throw new Error("Invalid or expired token");
+};
+
+const findUserByIdentifier = async (id, email) => {
+  if (id) {
+    if (isValidObjectId(id)) {
+      const byObjectId = await usersCollection.findOne({ _id: new ObjectId(id) });
+      if (byObjectId) return byObjectId;
+    }
+    const byStringId = await usersCollection.findOne({ _id: id });
+    if (byStringId) return byStringId;
+    const byIdField = await usersCollection.findOne({ id });
+    if (byIdField) return byIdField;
+  }
+  if (email) {
+    return usersCollection.findOne({ email });
+  }
+  return null;
+};
+
+const verifyToken = async (req, res, next) => {
+  const authHeader = req?.headers?.authorization;
+  if (!authHeader || !authHeader.startsWith("Bearer ")) {
+    return res.status(401).json({ message: "Unauthorized: Missing token" });
+  }
+  const token = authHeader.split(" ")[1];
+  if (!token) {
+    return res.status(401).json({ message: "Unauthorized: Invalid header" });
+  }
+
+  try {
+    const payload = await verifyJwtWithDbFallback(token);
+    const tokenUserId = payload.sub || payload.id;
+    const tokenEmail = payload.email;
+    const dbUser = await findUserByIdentifier(tokenUserId, tokenEmail);
+
+    if (!dbUser) {
+      return res.status(401).json({ message: "Unauthorized: User not found" });
+    }
+
+    const sanitized = sanitizeUser(dbUser);
+    if (sanitized.isBlocked) {
+      return res
+        .status(403)
+        .json({ message: "Account is blocked. Contact an administrator." });
+    }
+
+    req.user = sanitized;
+    return next();
+  } catch (err) {
+    return res
+      .status(403)
+      .json({ message: "Forbidden: Invalid or expired token" });
+  }
+};
+
