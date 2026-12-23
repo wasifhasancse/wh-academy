@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "@heroui/react";
 import { FcGoogle } from "react-icons/fc";
@@ -11,11 +11,11 @@ import { safeRedirectPath } from "@/lib/constants";
 import LoadingSpinner from "@/components/Common/LoadingSpinner";
 
 export default function SignUpForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
+  const explicitRedirect = searchParams.get("redirect");
   const redirectTo = safeRedirectPath(
-    searchParams.get("redirect"),
-    "/dashboard",
+    explicitRedirect,
+    "/dashboard/student",
   );
 
   const [form, setForm] = useState({
@@ -43,7 +43,7 @@ export default function SignUpForm() {
 
     setSubmitting(true);
     try {
-      const { error: authError } = await authClient.signUp.email({
+      const { data, error: authError } = await authClient.signUp.email({
         name: form.name.trim(),
         email: form.email.trim(),
         password: form.password,
@@ -54,9 +54,14 @@ export default function SignUpForm() {
         toast.danger(authError.message || "Registration failed.");
         return;
       }
+
       toast.success("Account created! Redirecting...");
-      router.push(redirectTo);
-      router.refresh();
+      const target =
+        data?.user && redirectTo === "/dashboard"
+          ? "/dashboard/student"
+          : redirectTo;
+      // Full navigation ensures the fresh HttpOnly session cookie is sent on SSR
+      window.location.assign(target);
     } finally {
       setSubmitting(false);
     }
@@ -224,7 +229,11 @@ export default function SignUpForm() {
           <p className="text-center text-sm text-slate-600">
             Already have an account?{" "}
             <Link
-              href={`/signin?redirect=${encodeURIComponent(redirectTo)}`}
+              href={
+                explicitRedirect
+                  ? `/signin?redirect=${encodeURIComponent(redirectTo)}`
+                  : "/signin"
+              }
               className="font-bold text-emerald-800 hover:underline"
             >
               Sign In

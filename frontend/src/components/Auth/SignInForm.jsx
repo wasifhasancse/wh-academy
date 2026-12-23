@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { toast } from "@heroui/react";
 import { FcGoogle } from "react-icons/fc";
@@ -11,10 +11,10 @@ import { safeRedirectPath } from "@/lib/constants";
 import LoadingSpinner from "@/components/Common/LoadingSpinner";
 
 export default function SignInForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
+  const explicitRedirect = searchParams.get("redirect");
   const redirectTo = safeRedirectPath(
-    searchParams.get("redirect"),
+    explicitRedirect,
     "/dashboard",
   );
 
@@ -44,8 +44,8 @@ export default function SignInForm() {
         return;
       }
       toast.success("Signed in successfully!");
-      router.push(redirectTo);
-      router.refresh();
+      // Full navigation ensures the fresh HttpOnly session cookie is sent on SSR
+      window.location.assign(redirectTo);
     } finally {
       setSubmitting(false);
     }
@@ -194,7 +194,11 @@ export default function SignInForm() {
           <p className="pt-2 text-center text-sm text-slate-600">
             New to WH Academy?{" "}
             <Link
-              href={`/signup?redirect=${encodeURIComponent(redirectTo)}`}
+              href={
+                explicitRedirect
+                  ? `/signup?redirect=${encodeURIComponent(redirectTo)}`
+                  : "/signup"
+              }
               className="font-bold text-emerald-800 hover:underline"
             >
               Create an account

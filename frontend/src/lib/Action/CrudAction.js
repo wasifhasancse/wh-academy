@@ -145,22 +145,58 @@ export async function GetCourseLecturesAction(courseId) {
 
 export async function GetMeAction() {
   try {
-    const { token } = await getAuthContext();
-    if (!token) return { success: false, user: null };
-    const res = await fetch(`${API_BASE}/me`, {
-      headers: { authorization: `Bearer ${token}` },
-      cache: "no-store",
-    });
-    const parsed = await parseResponse(res);
-    if (!parsed.ok) {
-      return {
-        success: false,
-        message: parsed.message,
-        status: parsed.status,
-        user: null,
-      };
+    const reqHeaders = await headers();
+    const session = await auth.api.getSession({ headers: reqHeaders });
+    if (!session?.user) {
+      return { success: false, user: null };
     }
-    return { success: true, user: parsed.data?.user || null };
+
+    const sessionUser = {
+      id: session.user.id,
+      name: session.user.name || "User",
+      email: session.user.email || "",
+      image: session.user.image || "",
+      role: session.user.role || "student",
+      isBlocked: Boolean(session.user.isBlocked),
+      createdAt: session.user.createdAt || null,
+    };
+
+    try {
+      const tokenResult = await auth.api.getToken({ headers: reqHeaders });
+      const token = tokenResult?.token || null;
+      if (!token) {
+        return { success: true, user: sessionUser, fromSessionFallback: true };
+      }
+
+      const res = await fetch(`${API_BASE}/me`, {
+        headers: { authorization: `Bearer ${token}` },
+        cache: "no-store",
+      });
+      const parsed = await parseResponse(res);
+      if (!parsed.ok) {
+        const isBlocked =
+          parsed.status === 403 &&
+          String(parsed.message || "").toLowerCase().includes("blocked");
+        if (isBlocked) {
+          return {
+            success: false,
+            message: parsed.message,
+            status: 403,
+            blocked: true,
+            user: null,
+          };
+        }
+        return {
+          success: true,
+          user: sessionUser,
+          message: parsed.message,
+          fromSessionFallback: true,
+        };
+      }
+      return { success: true, user: parsed.data?.user || sessionUser };
+    } catch {
+      return { success: true, user: sessionUser, fromSessionFallback: true };
+    }
   } catch (err) {
     return { success: false, message: err?.message, user: null };
   }
