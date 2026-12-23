@@ -13,7 +13,7 @@ import {
 } from "react-icons/hi2";
 import { auth } from "@/lib/auth";
 import { payment } from "@/lib/Action/PaymentAction";
-import { stripe } from "@/lib/stripe";
+import { getStripe } from "@/lib/stripe";
 import { formatPrice } from "@/lib/constants";
 
 export const dynamic = "force-dynamic";
@@ -63,6 +63,7 @@ export default async function PaymentSuccessPage({ searchParams }) {
 
   let checkoutSession;
   try {
+    const stripe = getStripe();
     checkoutSession = await stripe.checkout.sessions.retrieve(sessionId, {
       expand: ["line_items", "payment_intent"],
     });
